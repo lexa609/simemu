@@ -46,7 +46,7 @@ pub struct UdsStatus {
     pub routine_status: Option<u8>,
     /// Total mileage / odometer ("Fahrleistung", `vhmd`) as last read via UDS RID `0x295B` (`22 29 5B`): the raw
     /// big-endian value and its decoded km. The firmware computes and stores it in DFlash; the tester only reads it.
-    /// The `0.1 km` scale is PROVISIONAL (UNVERIFIED, no FR/REA source yet) — verify against ODIS.
+    /// The value is in km (1 km/bit), VERIFIED-T.
     pub mileage_raw: Option<u32>,
     pub mileage_km: Option<f64>,
     /// VIN (17 ASCII characters) as last read via UDS RID `0xF190` (`22 F1 90`).
@@ -118,14 +118,15 @@ fn nrc_text(c: u8) -> &'static str {
 /// big-endian; 4 bytes (`u32`) are expected, 2 bytes are tolerated. The `0.1 km` scale is PROVISIONAL (UNVERIFIED).
 fn decode_mileage(d: &[u8]) -> Option<(u32, f64)> {
     // 0x295B in the SC8O40 DID table is `len=3` (a 3-byte big-endian value); 4- and 2-byte payloads are
-    // tolerated for other images. The `0.1 km` scale is PROVISIONAL (UNVERIFIED, no FR/REA source yet).
+    // tolerated for other images. The value is in **km** (1 km/bit), VERIFIED-T: raw 75186 ≈ donor
+    // odometer 75174 km (the earlier Simos12-derived 0.1 km guess was wrong).
     let raw = match d.len() {
         n if n >= 4 => u32::from_be_bytes([d[0], d[1], d[2], d[3]]),
         n if n >= 3 => u32::from_be_bytes([0, d[0], d[1], d[2]]),
         n if n >= 2 => u16::from_be_bytes([d[0], d[1]]) as u32,
         _ => return None,
     };
-    Some((raw, raw as f64 / 10.0))
+    Some((raw, raw as f64))
 }
 
 /// Decodes the data bytes of a positive `0xF190` (VIN) answer into the 17-character VIN string. Only a
@@ -373,7 +374,7 @@ impl UdsClient {
                 Some((raw, km)) => {
                     self.status.mileage_raw = Some(raw);
                     self.status.mileage_km = Some(km);
-                    format!("mileage {km:.1} km (0.1 km/bit, UNVERIFIED)")
+                    format!("mileage {km:.1} km (1 km/bit)")
                 }
                 None => "mileage (no data)".into(),
             },
@@ -575,22 +576,22 @@ mod tests {
     #[test]
     fn interprets_mileage_rid_295b() {
         let mut c = UdsClient::new(0x7E0, 0x7E8);
-        // 0x04D2 = 1234 (0.1 km) -> 123.4 km, big-endian on the wire.
+        // 0x04D2 = 1234 km, big-endian on the wire (1 km/bit).
         let note = c.interpret(&[0x62, 0x29, 0x5B, 0x00, 0x00, 0x04, 0xD2]);
         assert_eq!(c.status.mileage_raw, Some(0x04D2));
-        assert_eq!(c.status.mileage_km, Some(123.4));
-        assert!(note.contains("123.4 km"), "{note}");
-        // 0x295B in SC8O40 is a 3-byte big-endian value: 0x012345 -> 74565 (0.1 km) -> 7456.5 km.
-        let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x01, 0x23, 0x45]);
-        assert_eq!(c.status.mileage_raw, Some(0x012345));
-        assert_eq!(c.status.mileage_km, Some(7456.5));
+        assert_eq!(c.status.mileage_km, Some(1234.0));
+        assert!(note.contains("1234.0 km"), "{note}");
+        // 0x295B in SC8O40 is a 3-byte big-endian value: 0x0125B2 = 75186 km (donor, VERIFIED-T).
+        let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x01, 0x25, 0xB2]);
+        assert_eq!(c.status.mileage_raw, Some(75186));
+        assert_eq!(c.status.mileage_km, Some(75186.0));
         // A 2-byte payload is tolerated too.
         let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x00, 0x64]);
         assert_eq!(c.status.mileage_raw, Some(100));
-        assert_eq!(c.status.mileage_km, Some(10.0));
+        assert_eq!(c.status.mileage_km, Some(100.0));
         // A non-mileage answer leaves the last mileage reading intact.
         let _ = c.interpret(&[0x62, 0x06, 0x00, 0x00, 0x18]);
-        assert_eq!(c.status.mileage_km, Some(10.0));
+        assert_eq!(c.status.mileage_km, Some(100.0));
     }
 
     #[test]

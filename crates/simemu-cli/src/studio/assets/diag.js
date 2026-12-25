@@ -35,8 +35,8 @@ Object.assign(T, {
   mileage: ['Пробег', 'Mileage'], vin: ['VIN', 'VIN'], mileage_raw: ['сырое значение', 'raw value'],
   odis_read: ['Прочитать (VIN + пробег)', 'Read (VIN + mileage)'], odis_auto: ['авто (каждые 2 с)', 'auto (every 2 s)'],
   odis_none: ['ещё не читали', 'not read yet'],
-  odis_tip: ['Идентификация ЭБУ по UDS, как ODIS: VIN (RID 0xF190, 17 симв.) и общий пробег (RID 0x295B, Fahrleistung). Значения считает и хранит прошивка в DFlash; здесь только чтение. Масштаб пробега 0.1 км — предварительный (UNVERIFIED), сверьте с ODIS.',
-    'ECU identification over UDS, like ODIS: VIN (RID 0xF190, 17 chars) and total mileage (RID 0x295B, Fahrleistung). The firmware computes and stores both in DFlash; this only reads them. 0.1 km mileage scale is provisional (UNVERIFIED), verify against ODIS.'],
+  odis_tip: ['Идентификация ЭБУ по UDS, как ODIS: VIN (RID 0xF190, 17 симв.) и общий пробег (RID 0x295B, Fahrleistung). Значения считает и хранит прошивка в DFlash; здесь только чтение. Пробег — в км (1 км/бит, VERIFIED-T).',
+    'ECU identification over UDS, like ODIS: VIN (RID 0xF190, 17 chars) and total mileage (RID 0x295B, Fahrleistung). The firmware computes and stores both in DFlash; this only reads them. Mileage is in km (1 km/bit, VERIFIED-T).'],
 });
 Object.assign(T, {
   ws_h: ['Сервис КПП: кодирование и базовые установки (как VCDS / ODIS)', 'Gearbox service: coding and basic settings (like VCDS / ODIS)'],
