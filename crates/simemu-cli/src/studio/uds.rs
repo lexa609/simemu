@@ -49,6 +49,8 @@ pub struct UdsStatus {
     /// The `0.1 km` scale is PROVISIONAL (UNVERIFIED, no FR/REA source yet) — verify against ODIS.
     pub mileage_raw: Option<u32>,
     pub mileage_km: Option<f64>,
+    /// VIN (17 ASCII characters) as last read via UDS RID `0xF190` (`22 F1 90`).
+    pub vin: Option<String>,
 }
 
 /// OBD functional request ID (ISO 15765-4), received by every OBD unit of the car.
@@ -123,6 +125,13 @@ fn decode_mileage(d: &[u8]) -> Option<(u32, f64)> {
     Some((raw, raw as f64 / 10.0))
 }
 
+/// Decodes the data bytes of a positive `0xF190` (VIN) answer into the 17-character VIN string. Only a
+/// 17-char printable alphanumeric string is accepted (UDS wire order, bytes are ASCII).
+fn decode_vin(d: &[u8]) -> Option<String> {
+    let s: String = d.iter().take(17).map(|&b| b as char).collect();
+    (s.len() == 17 && s.chars().all(|c| c.is_ascii_alphanumeric())).then_some(s)
+}
+
 impl UdsClient {
     pub fn new(req_id: u32, resp_id: u32) -> Self {
         Self {
@@ -177,9 +186,14 @@ impl UdsClient {
     /// [`Self::job`] on the OBD functional address (`functional`) or the unit's physical one.
     pub fn job_on(&mut self, label: &str, reqs: Vec<Vec<u8>>, functional: bool) -> Option<CanFrame> {
         self.tx_id = if functional { OBD_FUNCTIONAL_ID } else { self.req_id };
-        let (coding, routine_status, mileage_raw, mileage_km) =
-            (self.status.coding, self.status.routine_status, self.status.mileage_raw, self.status.mileage_km);
-        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, ..Default::default() };
+        let (coding, routine_status, mileage_raw, mileage_km, vin) = (
+            self.status.coding,
+            self.status.routine_status,
+            self.status.mileage_raw,
+            self.status.mileage_km,
+            self.status.vin.clone(),
+        );
+        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, vin, ..Default::default() };
         self.queue = reqs.into();
         self.next_request().pop()
     }
@@ -188,6 +202,12 @@ impl UdsClient {
     /// returns the request frame to inject (the decoded value lands in [`UdsStatus::mileage_km`] when answered).
     pub fn read_mileage(&mut self) -> CanFrame {
         self.request("ReadDataByIdentifier 0x295B", &[0x22, 0x29, 0x5B])
+    }
+
+    /// Reads the engine ECU's VIN (UDS RID `0xF190`) through this tester; returns the request frame to inject
+    /// (the decoded VIN lands in [`UdsStatus::vin`] when answered).
+    pub fn read_vin(&mut self) -> CanFrame {
+        self.request("ReadDataByIdentifier 0xF190", &[0x22, 0xF1, 0x90])
     }
 
     fn next_request(&mut self) -> Vec<CanFrame> {
@@ -353,6 +373,13 @@ impl UdsClient {
                     format!("mileage {km:.1} km (0.1 km/bit, UNVERIFIED)")
                 }
                 None => "mileage (no data)".into(),
+            },
+            [0x62, 0xF1, 0x90, v @ ..] => match decode_vin(v) {
+                Some(vin) => {
+                    self.status.vin = Some(vin.clone());
+                    format!("VIN {vin}")
+                }
+                None => "VIN (invalid data)".into(),
             },
             _ => String::new(),
         }
@@ -554,5 +581,20 @@ mod tests {
         // A non-mileage answer leaves the last mileage reading intact.
         let _ = c.interpret(&[0x62, 0x06, 0x00, 0x00, 0x18]);
         assert_eq!(c.status.mileage_km, Some(10.0));
+    }
+
+    #[test]
+    fn interprets_vin_rid_f190() {
+        let mut c = UdsClient::new(0x7E0, 0x7E8);
+        let mut r = vec![0x62, 0xF1, 0x90];
+        r.extend_from_slice(b"WVWZZZ1KZBW123456");
+        let note = c.interpret(&r);
+        assert_eq!(c.status.vin.as_deref(), Some("WVWZZZ1KZBW123456"));
+        assert!(note.starts_with("VIN "), "{note}");
+        // Non-alphanumeric data is rejected and the previous VIN is kept.
+        let mut bad = vec![0x62, 0xF1, 0x90];
+        bad.extend([0xFFu8; 17]);
+        let _ = c.interpret(&bad);
+        assert_eq!(c.status.vin.as_deref(), Some("WVWZZZ1KZBW123456"));
     }
 }

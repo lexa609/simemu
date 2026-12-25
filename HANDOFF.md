@@ -1,14 +1,16 @@
-# HANDOFF — пробег ЭБУ (UDS RID `0x295B`) на дашборд Studio
+# HANDOFF — «мини-ODIS» на дашборде Studio: пробег (`0x295B`) + VIN (`0xF190`)
 
 > Задание для агентов/контрибьюторов. Читать вместе с `AGENTS.md` (§2 Zero-Patch / Zero-Fake-Logic, §2.3 REA).
 > Задача и статус по состоянию на момент записи этого файла.
 
 ## Цель
 
-Вывести на дашборд Studio (SIMOS18.1, TC1791) **реальный пробег ЭБУ**, читаемый по диагностическому
-идентификатору **`$295B`** (= UDS RID `0x295B`, ReadDataByIdentifier `0x22`). Это нужно, чтобы по дашборду
-сверять результат внешнего редактора пробега (намотка + запись в DFlash): отредактировали DFlash →
-загрузили в simemu → увидели на дашборде, что `$295B` отдаёт новое значение.
+Вывести на дашборд Studio (SIMOS18.1, TC1791) два поля, читаемых **по UDS ровно как ODIS**:
+- **пробег** — RID **`0x295B`** («Fahrleistung» / общий пробег);
+- **VIN** — RID **`0xF190`** (паспорт ЭБУ / идентификация, 17 ASCII).
+
+Это нужно, чтобы по дашборду сверять результат внешнего редактора (намотка пробега / перенос VIN, запись в DFlash):
+отредактировали DFlash → загрузили в simemu → увидели на дашборде те же значения, что показал бы ODIS.
 
 ## Что такое `$295B`
 
@@ -18,6 +20,13 @@
 ```
 запрос:  22 29 5B          (ReadDataByIdentifier 0x295B)
 ответ:   62 29 5B <data>   (положительный; <data> = значение пробега)
+```
+
+`$F190` = **UDS RID `0xF190`** (VIN, 17 ASCII символов):
+
+```
+запрос:  22 F1 90          (ReadDataByIdentifier 0xF190)
+ответ:   62 F1 90 <17 ASCII>  (положительный; 17 байт VIN)
 ```
 
 Читается, как внешний сканер, по CAN через ISO-TP на `0x7E0 → 0x7E8`. Значение считает и хранит сама
@@ -32,21 +41,23 @@
 ## Что уже сделано (реализация)
 
 1. **`crates/simemu-cli/src/studio/uds.rs`**
-   - В `UdsStatus` добавлены поля `mileage_raw: Option<u32>` и `mileage_km: Option<f64>` (сериализуются,
-     уходят в `GET /api/state` автоматически).
+   - В `UdsStatus` добавлены поля `mileage_raw: Option<u32>`, `mileage_km: Option<f64>`, `vin: Option<String>`
+     (сериализуются, уходят в `GET /api/state` автоматически).
    - `decode_mileage(&[u8]) -> Option<(u32, f64)>` — разбор `data` ответа (big-endian `u32`, допускается 2 байта).
-   - В `interpret()` добавлена ветка `[0x62, 0x29, 0x5B, d @ ..]` → заполняет `mileage_raw`/`mileage_km`.
-   - В `job_on()` сохранение `mileage_raw`/`mileage_km` между запросами (как `coding`/`routine_status`).
-   - Метод `UdsClient::read_mileage() -> CanFrame` (запрос `22 29 5B`).
-   - Unit-тест `interprets_mileage_rid_295b`.
+   - `decode_vin(&[u8]) -> Option<String>` — 17-символьный ASCII VIN.
+   - В `interpret()` добавлены ветки `[0x62, 0x29, 0x5B, d @ ..]` (пробег) и `[0x62, 0xF1, 0x90, v @ ..]` (VIN).
+   - В `job_on()` сохранение `mileage_raw`/`mileage_km`/`vin` между запросами (как `coding`/`routine_status`).
+   - Методы `UdsClient::read_mileage()` (`22 29 5B`) и `UdsClient::read_vin()` (`22 F1 90`).
+   - Unit-тесты `interprets_mileage_rid_295b` и `interprets_vin_rid_f190`.
 2. **`crates/simemu-cli/src/studio/session.rs`**
-   - В `uds_request()` добавлен сервис `"mileage"` = `22 29 5B` (лейбл `ReadDataByIdentifier 0x295B (mileage)`).
+   - В `uds_request()` добавлены сервисы: `"mileage"` (`22 29 5B`), `"vin"` (`22 F1 90`) и `"odis"`
+     (job из двух запросов: `22 F1 90` → `22 29 5B`, лейбл `ReadDataByIdentifier 0xF190,0x295B (ODIS)`).
 3. **`crates/simemu-cli/src/studio/assets/diag.js`**
-   - i18n-строки (`mileage`, `mileage_read`, `mileage_auto`, `mileage_none`, `mileage_raw`, `mileage_tip`).
-   - Секция «Пробег ЭБУ» в панели UDS (только ECU): кнопка «Прочитать (22 29 5B)», чекбокс авто-опроса
-     каждые 2 с (`AUTO_MIL`), поле значения (км + raw hex).
-   - `milTick(s)` — авто-опрос `22 29 5B`; рендер пробега в `renderUds`.
-   - `UDS_SHOW`-guard расширен, чтобы авто-опрос пробега не затирал ручные ответы тестера.
+   - i18n-строки (`odis`, `vin`, `mileage`, `mileage_raw`, `odis_read`, `odis_auto`, `odis_none`, `odis_tip`).
+   - Секция «Мини-ODIS (пробег + VIN)» в панели UDS (только ECU): кнопка «Прочитать (VIN + пробег)» (сервис `odis`),
+     чекбокс авто-опроса каждые 2 с (`AUTO_MIL`), поля VIN + пробег (км + raw hex).
+   - `milTick(s)` — авто-опрос `odis` (VIN + пробег); рендер в `renderUds`.
+   - `UDS_SHOW`-guard расширен, чтобы авто-опрос не затирал ручные ответы тестера.
 
 JS-ассеты внедряются через `include_str!` в `crates/simemu-cli/src/studio/assets.rs` (отдельного шага сборки JS нет).
 
@@ -54,6 +65,7 @@ JS-ассеты внедряются через `include_str!` в `crates/simemu
 
 **Формат ответа `0x295B`: сколько байт и масштаб (км / 0.1 км).** Сейчас принято: `u32` big-endian,
 масштаб **`0.1 км`** (по аналогии с Simos12: `u32 @ +0x0E`, 0.1 км) — **предварительный, UNVERIFIED**.
+`0xF190` (VIN) — 17 ASCII, высокая уверенность (разбор уже добавлен).
 
 Как закрыть:
 1. FR-справочник (если появится `vault/docs/continental/Simos18 Funktionsrahmen.pdf` → `scripts/fr_tool.py`,
@@ -71,9 +83,9 @@ JS-ассеты внедряются через `include_str!` в `crates/simemu
 
 ## Проверка
 
-- `cargo test -p simemu-cli --lib uds::` — проходит (в т.ч. `interprets_mileage_rid_295b`).
-- Живая: `simemu studio` → вкладка диагностики → «Пробег ЭБУ» → «Прочитать» / включить авто-опрос;
-  значение должно появиться после первого ответа `62 29 5B`.
+- `cargo test -p simemu-cli --lib uds::` — проходит (в т.ч. `interprets_mileage_rid_295b` и `interprets_vin_rid_f190`).
+- Живая: `simemu studio` → вкладка диагностики → «Мини-ODIS (пробег + VIN)» → «Прочитать» / включить авто-опрос;
+  VIN и пробег должны появиться после ответов `62 F1 90` / `62 29 5B`.
 
 ## Правила (AGENTS.md)
 
