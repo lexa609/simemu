@@ -307,6 +307,9 @@ pub struct ImmoStats {
     pub vin: Option<String>,
     /// Every journal copy of IMMO channels 6/7/8 (VIN + write counters + DF0 offset), for the copy-selection view.
     pub copies: Vec<crate::immo_keys::ImmoCopy>,
+    /// Whether the firmware released the engine (accepted the cluster's WFS5 answer). Read from the IMO
+    /// "engine released" flag in RAM; `None` when the address is not yet known for this image (UNVERIFIED).
+    pub engine_released: Option<bool>,
 }
 
 /// Decoded immo identity for the dashboard, from the ECU WFS5 credentials read out of the DFlash.
@@ -1907,6 +1910,7 @@ impl StudioSession {
         perf.tcu_cpu_s = tcu_cpu.unwrap_or(0.0);
         let wall_s = wall.elapsed().as_secs_f64();
         let sim = n as f64 * SLICE_S;
+        self.refresh_immo_released();
         self.frame = FrameStats { sim_dt_s: sim, wall_s, realtime_factor: sim / wall_s.max(1e-6), perf, pacing: self.frame.pacing.take() };
     }
 
@@ -2603,6 +2607,16 @@ impl StudioSession {
     /// Box code at `CAL+2` (file offset `0x200002..0x200008`, e.g. `SC8O40`, `SC8S50`).
     pub fn box_code(&self) -> String {
         box_code(&self.current_flash)
+    }
+
+    /// Reads the firmware's "engine released" flag (IMO `0x428` = MAC ok && ID_kombi ok && status bit,
+    /// WFS5 doc §5) from RAM for the loaded image. SC8S50 address is known; other boxes are UNVERIFIED.
+    fn refresh_immo_released(&mut self) {
+        self.immo.engine_released = match self.box_code().as_str() {
+            "SC8S50" => self.board.read_mem(0xD001_0428, 1).ok().map(|b| b.first().copied().unwrap_or(0) != 0),
+            // SC8O40/SC8O30/SC8H83: flag address not located yet — needs REA by code signature.
+            _ => None,
+        };
     }
 
     pub fn state(&self) -> StudioState<'_> {

@@ -19,6 +19,7 @@ Object.assign(T, {
     'Immobiliser: the units (ECU 0x010, TCU 0x012) send a random challenge every ~100 ms, the virtual cluster answers (0x011 / 0x013) with an AES-128 signature. Without a valid answer the ECU blocks the start and the TCU keeps the clutches open.'],
   immo_id: ['Данные иммо из DFlash', 'Immo data from DFlash'], immo_b: ['класс мощности B', 'power class B'],
   immo_copies: ['Копии каналов 6/7/8', 'Channel 6/7/8 copies'], immo_copy_active: ['активна (счётчик)', 'active (counter)'], immo_copy_last: ['последняя (адрес)', 'last (address)'],
+  immo_released: ['Пуск разрешён', 'Engine start allowed'], immo_released_yes: ['да', 'yes'], immo_released_no: ['нет', 'no'], immo_released_unknown: ['?', '?'],
   boards: ['Платы ЭБУ / ТКУ', 'ECU / TCU boards'],
   boards_note: ['STM и «запусков задач» растут — прошивка живёт. Перезапуски > 0 — прошивка сама перезагружала процессор.', 'STM and task runs increasing = firmware alive. Resets > 0 = the firmware restarted the CPU itself.'],
   b_present: ['плата', 'board'], b_sw: ['ПО', 'software'], b_pc: ['счётчик команд PC', 'program counter'], b_region: ['область памяти', 'memory region'], b_stm: ['таймер STM, мс', 'STM timer, ms'],
@@ -375,6 +376,12 @@ function boardsTable(s) {
     `<tr><th data-ch="${['present', 'stm_ms', 'irq_count', 'warm_resets', 'rtos_tasks_seen', 'rtos_task_runs', 'can_tx_total'].includes(k) ? 'ecu.' + k : ''}">${esc(t(lab))}</th>${['ecu', 'tcu'].map(b => `<td class="${k === 'error' && s[b] && s[b][k] ? 'bad' : k === 'warm_resets' && s[b] && s[b][k] ? 'warn' : ''}" style="white-space:normal">${esc(bv(s[b] && s[b][k]))}</td>`).join('')}</tr>`).join('');
   return html;
 }
+// Whether the firmware released the engine (IMO "engine released" flag read from RAM; SC8S50 only for now).
+function immoReleasedHTML(im) {
+  const v = im.engine_released;
+  const txt = v == null ? `<span class="muted">${esc(t('immo_released_unknown'))}</span>` : v ? `<b class="good">${esc(t('immo_released_yes'))}</b>` : `<b class="bad">${esc(t('immo_released_no'))}</b>`;
+  return `<div class="w"><span>${esc(t('immo_released'))}</span><b>${txt}</b></div>`;
+}
 // Immo identity decoded from the ECU DFlash (K0, power class B, ID_kombi, ID_ecu, VIN) — the values the
 // firmware loads into RAM from its NVM, shown directly (VERIFIED against the DFlash extraction).
 function immoIdHTML(im) {
@@ -405,7 +412,7 @@ view({
     const im = s.immo || {};
     $('immo').innerHTML = [['immo.ecu_challenges'], ['immo.ecu_answers'], ['immo.tcu_challenges'], ['immo.tcu_answers'], ['immo.ecu_key_known']]
       .map(([k]) => `<div data-ch="${esc(k)}"><span>${esc(chName(k))}</span><b>${esc(fmtCh(k, FLAT.get(k)))}</b></div>`).join('')
-      + immoIdHTML(im);
+      + immoReleasedHTML(im) + immoIdHTML(im);
     // Copies table: re-render only when the data actually changes, so its open <details> state and
     // scroll position survive the 50 ms poll loop (same guard as the DQ250 prep log).
     const cEl = $('immo-copies');
