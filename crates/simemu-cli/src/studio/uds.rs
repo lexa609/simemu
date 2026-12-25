@@ -117,8 +117,11 @@ fn nrc_text(c: u8) -> &'static str {
 /// Decodes the data bytes of a positive `0x295B` (total mileage) answer into `(raw, km)`. UDS wire order is
 /// big-endian; 4 bytes (`u32`) are expected, 2 bytes are tolerated. The `0.1 km` scale is PROVISIONAL (UNVERIFIED).
 fn decode_mileage(d: &[u8]) -> Option<(u32, f64)> {
+    // 0x295B in the SC8O40 DID table is `len=3` (a 3-byte big-endian value); 4- and 2-byte payloads are
+    // tolerated for other images. The `0.1 km` scale is PROVISIONAL (UNVERIFIED, no FR/REA source yet).
     let raw = match d.len() {
         n if n >= 4 => u32::from_be_bytes([d[0], d[1], d[2], d[3]]),
+        n if n >= 3 => u32::from_be_bytes([0, d[0], d[1], d[2]]),
         n if n >= 2 => u16::from_be_bytes([d[0], d[1]]) as u32,
         _ => return None,
     };
@@ -379,6 +382,9 @@ impl UdsClient {
                     self.status.vin = Some(vin.clone());
                     format!("VIN {vin}")
                 }
+                None if v.iter().all(|&b| b == 0xFF) || v.iter().all(|&b| b == 0x00) => {
+                    "VIN blank (unprogrammed or DFlash UID mismatch)".into()
+                }
                 None => "VIN (invalid data)".into(),
             },
             _ => String::new(),
@@ -574,6 +580,10 @@ mod tests {
         assert_eq!(c.status.mileage_raw, Some(0x04D2));
         assert_eq!(c.status.mileage_km, Some(123.4));
         assert!(note.contains("123.4 km"), "{note}");
+        // 0x295B in SC8O40 is a 3-byte big-endian value: 0x012345 -> 74565 (0.1 km) -> 7456.5 km.
+        let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x01, 0x23, 0x45]);
+        assert_eq!(c.status.mileage_raw, Some(0x012345));
+        assert_eq!(c.status.mileage_km, Some(7456.5));
         // A 2-byte payload is tolerated too.
         let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x00, 0x64]);
         assert_eq!(c.status.mileage_raw, Some(100));
