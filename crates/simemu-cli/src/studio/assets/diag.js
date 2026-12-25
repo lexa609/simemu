@@ -31,6 +31,10 @@ Object.assign(T, {
   obd_go: ['▶ Опрос', '▶ Poll'], obd_stop: ['■ Стоп', '■ Stop'], obd_sup: ['поддерживаемые PID', 'supported PIDs'],
   obd_note: ['Запросы 01 xx идут по CAN к ЭБУ (0x7E0), как от сканера OBD; формулы — SAE J1979. Один запрос за раз, полный круг ≈ 2–3 с. Коррекции STFT/LTFT и угол опережения — это величины прошивки, а не физики.',
     'Requests 01 xx go over CAN to the ECU (0x7E0) like an OBD scan tool; formulas per SAE J1979. One request at a time, a full cycle ≈ 2–3 s. STFT/LTFT trims and spark advance are firmware values, not physics.'],
+  mileage: ['Пробег ЭБУ', 'ECU mileage'], mileage_read: ['Прочитать (22 29 5B)', 'Read (22 29 5B)'], mileage_auto: ['авто (каждые 2 с)', 'auto (every 2 s)'],
+  mileage_none: ['ещё не читали', 'not read yet'], mileage_raw: ['сырое значение', 'raw value'],
+  mileage_tip: ['Общий пробег ЭБУ (Fahrleistung / vhmd) по UDS RID 0x295B (22 29 5B). Значение считает и хранит прошивка в DFlash; здесь только чтение, как внешним сканером. Масштаб 0.1 км — предварительный (UNVERIFIED), сверьте с ODIS.',
+    'ECU total mileage (Fahrleistung / vhmd) via UDS RID 0x295B (22 29 5B). The firmware computes and stores it in DFlash; this only reads it, like an external scan tool. 0.1 km scale is provisional (UNVERIFIED), verify against ODIS.'],
 });
 Object.assign(T, {
   ws_h: ['Сервис КПП: кодирование и базовые установки (как VCDS / ODIS)', 'Gearbox service: coding and basic settings (like VCDS / ODIS)'],
@@ -160,6 +164,7 @@ const OBD_PIDS = [[0x04, 'Расчётная нагрузка', 'Calculated load
   [0x44, 'Заданная лямбда', 'Commanded lambda', 'λ', b => ((256 * b[0] + b[1]) * 2) / 65536], [0x45, 'Относит. положение дросселя', 'Relative throttle', '%', b => (b[0] * 100) / 255],
   [0x46, 'Т окружающего воздуха', 'Ambient air temp', '°C', b => b[0] - 40], [0x5C, 'Т масла', 'Oil temp', '°C', b => b[0] - 40]];
 const OBD = { on: false, sup: null, probe: 0, i: 0, last: null, busy: false, sentAt: 0, vals: new Map() };
+const AUTO_MIL = { ecu: 0 };
 const hexReq = bytes => bytes.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
 const parseHex = s => (s || '').trim().split(/\s+/).filter(Boolean).map(h => parseInt(h, 16));
 async function udsRaw(tgt, bytes) { return api('/api/uds', { target: tgt, service: 'raw', data: bytes }); }
@@ -185,6 +190,13 @@ function obdTick(s) {
   }
   OBD.last = hexReq([0x01, pid]); OBD.busy = true; OBD.sentAt = performance.now();
   udsRaw('ecu', [0x01, pid]).catch(e => { OBD.on = false; say(e.message, true); }).finally(() => { OBD.busy = false; });
+}
+function milTick(s) {
+  if (!AUTO_MIL.ecu || AUTO_MIL.busy) return;
+  const u = s.uds_ecu || {};
+  if (u.pending && performance.now() - (AUTO_MIL.sentAt || 0) < 2000) return;
+  AUTO_MIL.busy = true; AUTO_MIL.sentAt = performance.now();
+  api('/api/uds', { target: 'ecu', service: 'mileage' }).catch(e => { AUTO_MIL.ecu = 0; say(e.message, true); }).finally(() => { AUTO_MIL.busy = false; });
 }
 function obdTable() {
   const rows = OBD_PIDS.filter(p => OBD.sup && OBD.sup.has(p[0])).map(([pid, ru, en, unit, dec]) => {
@@ -274,6 +286,7 @@ function udsPanel(tgt) {
     <div class="row" data-tip="tip_raw"><input data-raw type="text" style="width:170px" placeholder="${esc(t('raw_ph'))}"><button data-rawgo>${esc(t('raw_send'))}</button></div>
     <div class="kv" data-st></div><div class="scroll" style="max-height:260px"><table data-dtc></table></div><div class="note">${esc(t('dtc_fmt_note'))}</div><div class="note">${esc(t('uds_note_expl'))}</div>`
     + (tgt === 'tcu' ? wsHTML() : '')
+    + (tgt === 'ecu' ? `<h4>${esc(t('mileage'))}</h4><div class="row"><button data-milread>${esc(t('mileage_read'))}</button><label><input type="checkbox" data-milauto${AUTO_MIL.ecu ? ' checked' : ''}> ${esc(t('mileage_auto'))}</label></div><div class="kv" data-mil></div><div class="note">${esc(t('mileage_tip'))}</div>` : '')
     + (tgt === 'ecu' ? `<h4>${esc(t('obd_h'))}</h4><div class="row"><button data-obd class="${OBD.on ? 'on' : ''}">${esc(t(OBD.on ? 'obd_stop' : 'obd_go'))}</button><span data-obdst class="muted mono"></span></div><div class="scroll" style="max-height:340px"><table data-obdt></table></div><div class="note">${esc(t('obd_note'))}</div>` : '');
   const rawGo = () => act(el.querySelector('[data-rawgo]'), async () => {
     const bytes = parseHex(el.querySelector('[data-raw]').value);
@@ -300,16 +313,33 @@ function udsPanel(tgt) {
     clearInterval(AUTO_TP[tgt]); AUTO_TP[tgt] = 0;
     if (e.target.checked) AUTO_TP[tgt] = setInterval(() => api('/api/uds', { target: tgt, service: 'tester_present' }).catch(err => say(err.message, true)), 2000);
   };
+  if (tgt === 'ecu') {
+    el.querySelector('[data-milread]').onclick = () => act(el.querySelector('[data-milread]'), async () => {
+      onState(await api('/api/uds', { target: 'ecu', service: 'mileage' }));
+      say('UDS 22 29 5B → ECU');
+    });
+    el.querySelector('[data-milauto]').onchange = e => {
+      clearInterval(AUTO_MIL.ecu); AUTO_MIL.ecu = 0;
+      if (e.target.checked) AUTO_MIL.ecu = setInterval(() => api('/api/uds', { target: 'ecu', service: 'mileage' }).catch(err => say(err.message, true)), 2000);
+    };
+  }
 }
 const UDS_SHOW = {}; // last non-poll request per unit: the OBD poller shares the tester but must not hide manual replies
 function renderUds(s, tgt) {
   const el = document.querySelector(`[data-uds="${tgt}"]`), cur = s['uds_' + tgt] || {};
   if (!el.querySelector('[data-st]')) udsPanel(tgt);
-  if (!(tgt === 'ecu' && OBD.on && /^01 [0-9A-F]{2}$/.test(cur.request || ''))) UDS_SHOW[tgt] = cur;
+  if (!(tgt === 'ecu' && ((OBD.on && /^01 [0-9A-F]{2}$/.test(cur.request || '')) || (AUTO_MIL.ecu && /^ReadDataByIdentifier 0x295B/.test(cur.request || ''))))) UDS_SHOW[tgt] = cur;
   const u = UDS_SHOW[tgt] || {};
   if (/ReadDTC/.test(u.request || '') && !u.pending && u.response_hex) LAST_DTC[tgt] = { dtcs: u.dtcs || [], sae: u.dtc_sae || [], note: u.note, at: s.plant ? s.plant.sim_time_s : NaN };
   el.querySelector('[data-st]').innerHTML = [[t('uds_req'), u.request || DASH], [t('uds_pending'), t(u.pending ? 'yes' : 'no')], [t('uds_resp'), u.response_hex || DASH], [t('uds_note'), u.note || DASH]]
     .map(([a, b], i) => `<div class="w"><span>${esc(a)}</span><b class="${i === 1 && u.pending ? 'warn' : ''}${i === 2 ? ' hexbox' : ''}">${esc(b)}</b></div>`).join('');
+  const mil = el.querySelector('[data-mil]');
+  if (mil) {
+    const m = s.uds_ecu || {};
+    const km = m.mileage_km == null ? `<span class="muted">${esc(t('mileage_none'))}</span>` : `<b class="good">${fmtN(m.mileage_km)} km</b>`;
+    const raw = m.mileage_raw == null ? DASH : `0x${m.mileage_raw.toString(16).toUpperCase().padStart(8, '0')}`;
+    mil.innerHTML = `<div class="w"><span>${esc(t('mileage'))}</span><b>${km}</b></div><div class="w"><span>${esc(t('mileage_raw'))}</span><b>${esc(raw)}</b></div>`;
+  }
   const ld = LAST_DTC[tgt], onlyF = LS.get('dtc_faults', true);
   // ECU and TCU DTCs are 3-byte manufacturer numbers: use the firmware's own SAE mapping + event/DFC name when decoded
   const all = ld ? ld.dtcs.map((r, i) => {
@@ -346,7 +376,7 @@ view({
   i18n() { udsPanel('ecu'); udsPanel('tcu'); },
   render(s) {
     renderUds(s, 'ecu'); renderUds(s, 'tcu');
-    obdTick(s);
+    obdTick(s); milTick(s);
     const ot = document.querySelector('[data-obdt]');
     if (ot) { ot.innerHTML = obdTable(); document.querySelector('[data-obdst]').textContent = OBD.sup ? `${t('obd_sup')}: ${Array.from(OBD.sup).sort((a, b) => a - b).map(p => hexReq([p])).join(' ')}` : ''; }
     const im = s.immo || {};

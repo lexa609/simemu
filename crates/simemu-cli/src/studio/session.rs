@@ -2018,6 +2018,8 @@ impl StudioSession {
             "read_dtc" => ("ReadDTCInformation (reportDTCByStatusMask 0x2F)".into(), vec![vec![0x19, 0x02, 0x2F]]),
             "tester_present" => ("TesterPresent".into(), vec![vec![0x3E, 0x00]]),
             "read_coding" => ("ReadDataByIdentifier 0600 (coding)".into(), vec![vec![0x22, 0x06, 0x00]]),
+            // ECU total mileage ("Fahrleistung" / `vhmd`), UDS RID 0x295B (see `uds::interpret` and diag.js).
+            "mileage" => ("ReadDataByIdentifier 0x295B (mileage)".into(), vec![vec![0x22, 0x29, 0x5B]]),
             "write_coding" => {
                 let c_val = r.value.ok_or("coding value missing")?;
                 let c = u16::try_from(c_val).map_err(|_| format!("coding {c_val} out of range"))?.to_be_bytes();

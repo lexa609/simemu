@@ -44,6 +44,11 @@ pub struct UdsStatus {
     /// Basic-setting status byte as last read (`22 0102`): 0xC0 running, 0x10 completed, 0x60 failed, 0x80 aborted,
     /// 0x00 none (DQ250 0D9300012F, VERIFIED-S/T, docs/DQ250_IO_MAP.md §8).
     pub routine_status: Option<u8>,
+    /// Total mileage / odometer ("Fahrleistung", `vhmd`) as last read via UDS RID `0x295B` (`22 29 5B`): the raw
+    /// big-endian value and its decoded km. The firmware computes and stores it in DFlash; the tester only reads it.
+    /// The `0.1 km` scale is PROVISIONAL (UNVERIFIED, no FR/REA source yet) — verify against ODIS.
+    pub mileage_raw: Option<u32>,
+    pub mileage_km: Option<f64>,
 }
 
 /// OBD functional request ID (ISO 15765-4), received by every OBD unit of the car.
@@ -107,6 +112,17 @@ fn nrc_text(c: u8) -> &'static str {
     }
 }
 
+/// Decodes the data bytes of a positive `0x295B` (total mileage) answer into `(raw, km)`. UDS wire order is
+/// big-endian; 4 bytes (`u32`) are expected, 2 bytes are tolerated. The `0.1 km` scale is PROVISIONAL (UNVERIFIED).
+fn decode_mileage(d: &[u8]) -> Option<(u32, f64)> {
+    let raw = match d.len() {
+        n if n >= 4 => u32::from_be_bytes([d[0], d[1], d[2], d[3]]),
+        n if n >= 2 => u16::from_be_bytes([d[0], d[1]]) as u32,
+        _ => return None,
+    };
+    Some((raw, raw as f64 / 10.0))
+}
+
 impl UdsClient {
     pub fn new(req_id: u32, resp_id: u32) -> Self {
         Self {
@@ -161,10 +177,17 @@ impl UdsClient {
     /// [`Self::job`] on the OBD functional address (`functional`) or the unit's physical one.
     pub fn job_on(&mut self, label: &str, reqs: Vec<Vec<u8>>, functional: bool) -> Option<CanFrame> {
         self.tx_id = if functional { OBD_FUNCTIONAL_ID } else { self.req_id };
-        let (coding, routine_status) = (self.status.coding, self.status.routine_status);
-        self.status = UdsStatus { request: label.to_string(), coding, routine_status, ..Default::default() };
+        let (coding, routine_status, mileage_raw, mileage_km) =
+            (self.status.coding, self.status.routine_status, self.status.mileage_raw, self.status.mileage_km);
+        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, ..Default::default() };
         self.queue = reqs.into();
         self.next_request().pop()
+    }
+
+    /// Reads the engine ECU's total mileage (`Fahrleistung` / `vhmd`, UDS RID `0x295B`) through this tester;
+    /// returns the request frame to inject (the decoded value lands in [`UdsStatus::mileage_km`] when answered).
+    pub fn read_mileage(&mut self) -> CanFrame {
+        self.request("ReadDataByIdentifier 0x295B", &[0x22, 0x29, 0x5B])
     }
 
     fn next_request(&mut self) -> Vec<CanFrame> {
@@ -323,6 +346,14 @@ impl UdsClient {
             }
             [0x71, 0x02, hi, lo, ..] => format!("routine 0x{:04X} stopped", u16::from_be_bytes([*hi, *lo])),
             [0x6E, hi, lo, ..] => format!("DID 0x{:04X} written", u16::from_be_bytes([*hi, *lo])),
+            [0x62, 0x29, 0x5B, d @ ..] => match decode_mileage(d) {
+                Some((raw, km)) => {
+                    self.status.mileage_raw = Some(raw);
+                    self.status.mileage_km = Some(km);
+                    format!("mileage {km:.1} km (0.1 km/bit, UNVERIFIED)")
+                }
+                None => "mileage (no data)".into(),
+            },
             _ => String::new(),
         }
     }
@@ -506,5 +537,22 @@ mod tests {
         assert!(!c.status.pending && !c.status.note.is_empty());
         // A later SingleFrame must not trigger the aborted second job step.
         assert!(c.on_frame(&frame(0x7E9, [0x06, 0x50, 0x03, 0, 0x32, 0x01, 0xF4, 0])).is_empty());
+    }
+
+    #[test]
+    fn interprets_mileage_rid_295b() {
+        let mut c = UdsClient::new(0x7E0, 0x7E8);
+        // 0x04D2 = 1234 (0.1 km) -> 123.4 km, big-endian on the wire.
+        let note = c.interpret(&[0x62, 0x29, 0x5B, 0x00, 0x00, 0x04, 0xD2]);
+        assert_eq!(c.status.mileage_raw, Some(0x04D2));
+        assert_eq!(c.status.mileage_km, Some(123.4));
+        assert!(note.contains("123.4 km"), "{note}");
+        // A 2-byte payload is tolerated too.
+        let _ = c.interpret(&[0x62, 0x29, 0x5B, 0x00, 0x64]);
+        assert_eq!(c.status.mileage_raw, Some(100));
+        assert_eq!(c.status.mileage_km, Some(10.0));
+        // A non-mileage answer leaves the last mileage reading intact.
+        let _ = c.interpret(&[0x62, 0x06, 0x00, 0x00, 0x18]);
+        assert_eq!(c.status.mileage_km, Some(10.0));
     }
 }
