@@ -17,6 +17,7 @@ Object.assign(T, {
   immo: ['Иммобилайзер WFS5', 'Immobiliser WFS5'],
   immo_expl: ['Ключи иммобилайзера: блоки (ЭБУ 0x010, КПП 0x012) каждые ~100 мс шлют случайный вызов, виртуальная приборка отвечает (0x011 / 0x013) подписью AES-128. Без верного ответа ЭБУ запрещает пуск, КПП держит сцепления разомкнутыми.',
     'Immobiliser: the units (ECU 0x010, TCU 0x012) send a random challenge every ~100 ms, the virtual cluster answers (0x011 / 0x013) with an AES-128 signature. Without a valid answer the ECU blocks the start and the TCU keeps the clutches open.'],
+  immo_id: ['Данные иммо из DFlash', 'Immo data from DFlash'], immo_b: ['класс мощности B', 'power class B'],
   boards: ['Платы ЭБУ / ТКУ', 'ECU / TCU boards'],
   boards_note: ['STM и «запусков задач» растут — прошивка живёт. Перезапуски > 0 — прошивка сама перезагружала процессор.', 'STM and task runs increasing = firmware alive. Resets > 0 = the firmware restarted the CPU itself.'],
   b_present: ['плата', 'board'], b_sw: ['ПО', 'software'], b_pc: ['счётчик команд PC', 'program counter'], b_region: ['область памяти', 'memory region'], b_stm: ['таймер STM, мс', 'STM timer, ms'],
@@ -373,6 +374,13 @@ function boardsTable(s) {
     `<tr><th data-ch="${['present', 'stm_ms', 'irq_count', 'warm_resets', 'rtos_tasks_seen', 'rtos_task_runs', 'can_tx_total'].includes(k) ? 'ecu.' + k : ''}">${esc(t(lab))}</th>${['ecu', 'tcu'].map(b => `<td class="${k === 'error' && s[b] && s[b][k] ? 'bad' : k === 'warm_resets' && s[b] && s[b][k] ? 'warn' : ''}" style="white-space:normal">${esc(bv(s[b] && s[b][k]))}</td>`).join('')}</tr>`).join('');
   return html;
 }
+// Immo identity decoded from the ECU DFlash (K0, power class B, ID_kombi, ID_ecu, VIN) — the values the
+// firmware loads into RAM from its NVM, shown directly (VERIFIED against the DFlash extraction).
+function immoIdHTML(im) {
+  const h2 = v => v == null ? DASH : `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
+  const rows = [['VIN', im.vin || DASH], ['K0', im.k0 || DASH], [t('immo_b'), h2(im.power_class)], ['ID_kombi', im.id_kombi || DASH], ['ID_ecu', im.id_partner || DASH]];
+  return `<div class="w"><span>${esc(t('immo_id'))}</span><b>—</b></div>` + rows.map(([a, b]) => `<div class="w"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
+}
 view({
   id: 'diag',
   init() { udsPanel('ecu'); udsPanel('tcu'); },
@@ -384,7 +392,8 @@ view({
     if (ot) { ot.innerHTML = obdTable(); document.querySelector('[data-obdst]').textContent = OBD.sup ? `${t('obd_sup')}: ${Array.from(OBD.sup).sort((a, b) => a - b).map(p => hexReq([p])).join(' ')}` : ''; }
     const im = s.immo || {};
     $('immo').innerHTML = [['immo.ecu_challenges'], ['immo.ecu_answers'], ['immo.tcu_challenges'], ['immo.tcu_answers'], ['immo.ecu_key_known']]
-      .map(([k]) => `<div data-ch="${esc(k)}"><span>${esc(chName(k))}</span><b>${esc(fmtCh(k, FLAT.get(k)))}</b></div>`).join('');
+      .map(([k]) => `<div data-ch="${esc(k)}"><span>${esc(chName(k))}</span><b>${esc(fmtCh(k, FLAT.get(k)))}</b></div>`).join('')
+      + immoIdHTML(im);
     const lv = !im.ecu_key_known ? 'warn' : im.ecu_challenges ? 'ok' : 'warn';
     $('immo-verdict').innerHTML = `<div class="verdict ${lv}">${esc(!im.ecu_key_known ? L(['Ключ ЭБУ неизвестен — ответы приборки должны отвергаться прошивкой (пуск запрещён).', 'ECU key unknown — the firmware should reject the cluster answers (start blocked).'])
       : im.ecu_challenges ? L(['Обмен идёт, ключ ЭБУ известен.', 'Exchange running, ECU key known.']) : L(['ЭБУ ещё не запрашивал приборку.', 'The ECU has not queried the cluster yet.']))}</div>`

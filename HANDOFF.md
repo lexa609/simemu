@@ -82,6 +82,30 @@ JS-ассеты внедряются через `include_str!` в `crates/simemu
 - DFlash = донорский `.eep` (дополнен до 256 КБ);
 - запуск: `$env:SIMEMU_IMMO="dump"; simemu studio`.
 
+## Как добавить ещё один донорский дамп (другую прошивку) для тестов
+
+Каждый донор = его combiloader-дамп (PFlash `.bin` 3 МБ с UID + DFlash `.eep` 192 КБ). Чтобы
+посмотреть его VIN/пробег в studio, нужно собрать ту же комбинацию, что и выше. Скрипт
+`scripts/prep_donor.ps1` делает это за один шаг:
+
+```powershell
+# 1. Подготовить bench/ из донорского дампа (извлекает UID → sboot.bin, дополняет .eep → dflash.bin)
+.\scripts\prep_donor.ps1 "vault\firmwares\2\3G0906264___0002_(Immo_data_12-18).bin" "vault\firmwares\2\3G0906264___0002(Immo_data_12-18).eep"
+
+# 2. Положить загрузочный 4-МБ код (если его ещё нет в bench/)
+Copy-Item "vault\firmwares\1\FL_8V0906264H__0005.bin" "vault\firmwares\ecu\bench\8V0906264H__0005.bin" -Force
+
+# 3. Запустить (dump-режим — читать реальные данные донора, а не лабораторную привязку)
+$env:SIMEMU_IMMO="dump"
+cargo run --release -- studio
+```
+
+Порядок загрузки в studio (`paths.rs`): PFlash `8V0906264H__0005.bin` из `bench/`, SBOOT `sboot.bin`
+из `bench/` (иначе `rom/sboot.bin`), DFlash `dflash.bin` из `bench/` (иначе `rom/dflash.bin`).
+
+Готовые доноры (локально): `vault/firmwares/1/` (`8V0906264H__0005`, UID `44 80 05 …`) и
+`vault/firmwares/2/` (`3G0906264___0002`, UID `44 80 85 …`).
+
 Как закрыть:
 1. FR-справочник (если появится `vault/docs/continental/Simos18 Funktionsrahmen.pdf` → `scripts/fr_tool.py`,
    искать `Fahrleistung` / `vhmd` / `295B`).

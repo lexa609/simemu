@@ -299,6 +299,24 @@ pub struct ImmoStats {
     pub binding: String,
     /// Lab binding selected (false = the dump's own credentials).
     pub lab: bool,
+    /// Immo identity decoded from the ECU DFlash (K0 key, power class B, ID_kombi, ID_ecu, VIN).
+    pub k0: Option<String>,
+    pub power_class: Option<u8>,
+    pub id_kombi: Option<String>,
+    pub id_partner: Option<String>,
+    pub vin: Option<String>,
+}
+
+/// Decoded immo identity for the dashboard, from the ECU WFS5 credentials read out of the DFlash.
+fn immo_identity(p: &Wfs5ImmoPartner) -> (Option<String>, Option<u8>, Option<String>, Option<String>, Option<String>) {
+    let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02X}")).collect::<String>();
+    (
+        Some(hex(&p.key)),
+        Some(p.power_class),
+        Some(hex(&p.id_kombi)),
+        Some(hex(&p.id_partner)),
+        if p.vin.is_empty() { None } else { Some(p.vin.clone()) },
+    )
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -956,6 +974,7 @@ impl StudioSession {
         };
         let tcu_dtc_table = tcu.as_ref().and_then(TcuBoard::dq250).map(|t| t.dtcs.clone()).unwrap_or_default();
         let ecu_key_known = bind.cluster.is_some();
+        let (k0, power_class, id_kombi, id_partner, vin) = bind.cluster.as_ref().map_or((None, None, None, None, None), immo_identity);
         let label_tag = bind
             .tcu
             .as_ref()
@@ -988,7 +1007,7 @@ impl StudioSession {
             tcu_dtc_table,
             cluster_ecu: bind.cluster.unwrap_or_else(no_cluster_key),
             cluster_tcu,
-            immo: ImmoStats { ecu_key_known, binding: bind.summary, lab: immo_lab, ..Default::default() },
+            immo: ImmoStats { ecu_key_known, binding: bind.summary, lab: immo_lab, k0, power_class, id_kombi, id_partner, vin, ..Default::default() },
             chassis: MqbChassisEncoder::default(),
             tcu_chassis: MqbChassisEncoder::default(),
             can_log: VecDeque::with_capacity(CAN_LOG_LEN),
@@ -2201,6 +2220,12 @@ impl StudioSession {
         eprintln!("{}", b.notes.join("\n  "));
         self.ecu_nvm = b.nvm;
         self.immo.ecu_key_known = b.cluster.is_some();
+        let (k0, power_class, id_kombi, id_partner, vin) = b.cluster.as_ref().map_or((None, None, None, None, None), immo_identity);
+        self.immo.k0 = k0;
+        self.immo.power_class = power_class;
+        self.immo.id_kombi = id_kombi;
+        self.immo.id_partner = id_partner;
+        self.immo.vin = vin;
         self.cluster_ecu = b.cluster.unwrap_or_else(no_cluster_key);
         self.immo.binding = b.summary;
         self.immo.lab = self.immo_lab;
