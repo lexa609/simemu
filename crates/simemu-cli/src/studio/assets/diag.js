@@ -405,7 +405,15 @@ view({
     const im = s.immo || {};
     $('immo').innerHTML = [['immo.ecu_challenges'], ['immo.ecu_answers'], ['immo.tcu_challenges'], ['immo.tcu_answers'], ['immo.ecu_key_known']]
       .map(([k]) => `<div data-ch="${esc(k)}"><span>${esc(chName(k))}</span><b>${esc(fmtCh(k, FLAT.get(k)))}</b></div>`).join('')
-      + immoIdHTML(im) + immoCopiesHTML(im);
+      + immoIdHTML(im);
+    // Copies table: re-render only when the data actually changes, so its open <details> state and
+    // scroll position survive the 50 ms poll loop (same guard as the DQ250 prep log).
+    const cEl = $('immo-copies');
+    const copiesH = immoCopiesHTML(im);
+    if (cEl.dataset.h !== copiesH && !cEl.querySelector('details[open]')) {
+      cEl.dataset.h = copiesH;
+      cEl.innerHTML = copiesH;
+    }
     const lv = !im.ecu_key_known ? 'warn' : im.ecu_challenges ? 'ok' : 'warn';
     $('immo-verdict').innerHTML = `<div class="verdict ${lv}">${esc(!im.ecu_key_known ? L(['Ключ ЭБУ неизвестен — ответы приборки должны отвергаться прошивкой (пуск запрещён).', 'ECU key unknown — the firmware should reject the cluster answers (start blocked).'])
       : im.ecu_challenges ? L(['Обмен идёт, ключ ЭБУ известен.', 'Exchange running, ECU key known.']) : L(['ЭБУ ещё не запрашивал приборку.', 'The ECU has not queried the cluster yet.']))}</div>`
