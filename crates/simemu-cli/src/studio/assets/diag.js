@@ -18,6 +18,7 @@ Object.assign(T, {
   immo_expl: ['Ключи иммобилайзера: блоки (ЭБУ 0x010, КПП 0x012) каждые ~100 мс шлют случайный вызов, виртуальная приборка отвечает (0x011 / 0x013) подписью AES-128. Без верного ответа ЭБУ запрещает пуск, КПП держит сцепления разомкнутыми.',
     'Immobiliser: the units (ECU 0x010, TCU 0x012) send a random challenge every ~100 ms, the virtual cluster answers (0x011 / 0x013) with an AES-128 signature. Without a valid answer the ECU blocks the start and the TCU keeps the clutches open.'],
   immo_id: ['Данные иммо из DFlash', 'Immo data from DFlash'], immo_b: ['класс мощности B', 'power class B'],
+  immo_copies: ['Копии каналов 6/7/8', 'Channel 6/7/8 copies'], immo_copy_active: ['активна (счётчик)', 'active (counter)'], immo_copy_last: ['последняя (адрес)', 'last (address)'],
   boards: ['Платы ЭБУ / ТКУ', 'ECU / TCU boards'],
   boards_note: ['STM и «запусков задач» растут — прошивка живёт. Перезапуски > 0 — прошивка сама перезагружала процессор.', 'STM and task runs increasing = firmware alive. Resets > 0 = the firmware restarted the CPU itself.'],
   b_present: ['плата', 'board'], b_sw: ['ПО', 'software'], b_pc: ['счётчик команд PC', 'program counter'], b_region: ['область памяти', 'memory region'], b_stm: ['таймер STM, мс', 'STM timer, ms'],
@@ -381,6 +382,17 @@ function immoIdHTML(im) {
   const rows = [['VIN', im.vin || DASH], ['K0', im.k0 || DASH], [t('immo_b'), h2(im.power_class)], ['ID_kombi', im.id_kombi || DASH], ['ID_ecu', im.id_partner || DASH]];
   return `<div class="w"><span>${esc(t('immo_id'))}</span><b>—</b></div>` + rows.map(([a, b]) => `<div class="w"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
 }
+// Every journal copy of IMMO channels 6/7/8: copy number + DF0 offset + VIN + write counters, with which
+// copy wins by counter (simos18_wfs5_partner) vs by address (the FEE driver).
+function immoCopiesHTML(im) {
+  const cs = im.copies || [];
+  if (!cs.length) return '';
+  const rows = cs.map(c => {
+    const role = c.active ? t('immo_copy_active') : c.last ? t('immo_copy_last') : '';
+    return `<tr><td class="r">${c.channel}</td><td class="r">${c.copy}</td><td class="mono">0x${c.offset.toString(16).toUpperCase().padStart(4, '0')}</td><td class="mono">${esc(c.vin)}</td><td class="r">${c.data_ctr}</td><td class="r">${c.state_ctr}</td><td>${esc(role)}</td></tr>`;
+  }).join('');
+  return `<details><summary class="muted">${esc(t('immo_copies'))} (${cs.length})</summary><div class="scroll" style="max-height:220px"><table><tr><th>кан.</th><th>копия</th><th>адрес DF0</th><th>VIN</th><th>data_ctr</th><th>state_ctr</th><th>роль</th></tr>${rows}</table></div></details>`;
+}
 view({
   id: 'diag',
   init() { udsPanel('ecu'); udsPanel('tcu'); },
@@ -393,7 +405,7 @@ view({
     const im = s.immo || {};
     $('immo').innerHTML = [['immo.ecu_challenges'], ['immo.ecu_answers'], ['immo.tcu_challenges'], ['immo.tcu_answers'], ['immo.ecu_key_known']]
       .map(([k]) => `<div data-ch="${esc(k)}"><span>${esc(chName(k))}</span><b>${esc(fmtCh(k, FLAT.get(k)))}</b></div>`).join('')
-      + immoIdHTML(im);
+      + immoIdHTML(im) + immoCopiesHTML(im);
     const lv = !im.ecu_key_known ? 'warn' : im.ecu_challenges ? 'ok' : 'warn';
     $('immo-verdict').innerHTML = `<div class="verdict ${lv}">${esc(!im.ecu_key_known ? L(['Ключ ЭБУ неизвестен — ответы приборки должны отвергаться прошивкой (пуск запрещён).', 'ECU key unknown — the firmware should reject the cluster answers (start blocked).'])
       : im.ecu_challenges ? L(['Обмен идёт, ключ ЭБУ известен.', 'Exchange running, ECU key known.']) : L(['ЭБУ ещё не запрашивал приборку.', 'The ECU has not queried the cluster yet.']))}</div>`

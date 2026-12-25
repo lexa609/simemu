@@ -17,6 +17,7 @@
 //! * FEE record trailers carry a CRC over payload, bank sequence, size and id (`FeeRecord`); the lab
 //!   binding (`immo_lab.rs`) uses these helpers to write records the way the firmware does.
 
+use serde::Serialize;
 use simemu_tc1791::Wfs5ImmoPartner;
 
 pub(crate) const UID_OFF: usize = 0x0001_4200; // 0x80014200: chip UID (12 bytes; cipher uses 8)
@@ -245,6 +246,53 @@ pub(crate) fn imo_instances(bank: &[u8], cipher: &AnvmCrypt) -> Vec<ImoInstance>
         .collect()
 }
 
+/// One journal copy of IMMO channels 6/7/8 shown on the dashboard: the copy number within its channel,
+/// its DF0 offset (FEE trailer), the VIN it holds and the write counters that decide which copy wins.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImmoCopy {
+    pub channel: u16,
+    pub copy: usize,
+    pub offset: usize,
+    pub vin: String,
+    pub data_ctr: u32,
+    pub state_ctr: u32,
+    /// `simos18_wfs5_partner` takes the copy with the highest (data, state) counter.
+    pub active: bool,
+    /// The FEE driver takes the last copy of each channel (scans backwards by trailer offset).
+    pub last: bool,
+}
+
+/// All CRC-valid copies of channels 6/7/8, sorted by (channel, offset), with the fields above.
+pub(crate) fn immo_copies(bank: &[u8], cipher: &AnvmCrypt) -> Vec<ImmoCopy> {
+    let mut insts = imo_instances(bank, cipher);
+    insts.sort_by_key(|i| (i.channel, i.rec.trailer));
+    let max_age = insts.iter().map(ImoInstance::age).max();
+    let last_of: std::collections::BTreeMap<u16, usize> = insts.iter().fold(Default::default(), |mut m: std::collections::BTreeMap<u16, usize>, i| {
+        m.entry(i.channel).and_modify(|cur| *cur = (*cur).max(i.rec.trailer)).or_insert(i.rec.trailer);
+        m
+    });
+    let mut per_channel: std::collections::BTreeMap<u16, usize> = Default::default();
+    insts
+        .into_iter()
+        .map(|i| {
+            let copy = *per_channel.entry(i.channel).or_insert(0);
+            per_channel.insert(i.channel, copy + 1);
+            let vin: String = i.plain[STATE_LEN + 0x11..STATE_LEN + 0x22].iter().map(|&b| b as char).collect();
+            let (data_ctr, state_ctr) = i.age();
+            ImmoCopy {
+                channel: i.channel,
+                copy,
+                offset: i.rec.trailer,
+                vin,
+                data_ctr,
+                state_ctr,
+                active: max_age == Some(i.age()),
+                last: last_of.get(&i.channel) == Some(&i.rec.trailer),
+            }
+        })
+        .collect()
+}
+
 /// ID_ecu: 2-of-3 vote over the u16 LE triple at PFlash `0x80001150` (`0x8011524c`).
 pub(crate) fn id_ecu(flash: &[u8]) -> Result<[u8; 2], String> {
     let id = |i: usize| u16::from_le_bytes([flash[ID_ECU_OFF + 2 * i], flash[ID_ECU_OFF + 2 * i + 1]]);
@@ -363,6 +411,23 @@ mod tests {
 
         let p = simos18_wfs5_partner(&dflash, &flash).unwrap();
         assert_eq!((p.key, p.power_class, p.id_kombi, p.vin.as_str()), (lab.k0(), 0x5C, lab.id_kombi, lab.vin.as_str()));
+    }
+
+    #[test]
+    fn immo_copies_list_every_instance_with_its_role() {
+        let ws = crate::paths::find_workspace_root();
+        let dflash = std::fs::read(ws.join("rom/dflash.bin")).expect("rom/dflash.bin");
+        let sboot = std::fs::read(ws.join("rom/sboot.bin")).expect("rom/sboot.bin");
+        let cipher = AnvmCrypt::new(&sboot[UID_OFF..UID_OFF + 8]);
+        let bank = &dflash[..DF0_LEN];
+        let copies = immo_copies(bank, &cipher);
+        assert_eq!(copies.len(), imo_instances(bank, &cipher).len(), "every instance listed");
+        assert!(copies.iter().any(|c| c.active), "at least one active copy");
+        for ch in 6..=8u16 {
+            let ch_copies: Vec<_> = copies.iter().filter(|c| c.channel == ch).collect();
+            assert_eq!(ch_copies.iter().filter(|c| c.last).count(), 1, "channel {ch} has exactly one last copy");
+            assert_eq!(ch_copies.len(), ch_copies.iter().map(|c| c.copy).max().unwrap_or(0) + 1, "copy numbers are 0..n contiguous");
+        }
     }
 
     #[test]

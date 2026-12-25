@@ -305,6 +305,8 @@ pub struct ImmoStats {
     pub id_kombi: Option<String>,
     pub id_partner: Option<String>,
     pub vin: Option<String>,
+    /// Every journal copy of IMMO channels 6/7/8 (VIN + write counters + DF0 offset), for the copy-selection view.
+    pub copies: Vec<crate::immo_keys::ImmoCopy>,
 }
 
 /// Decoded immo identity for the dashboard, from the ECU WFS5 credentials read out of the DFlash.
@@ -317,6 +319,12 @@ fn immo_identity(p: &Wfs5ImmoPartner) -> (Option<String>, Option<u8>, Option<Str
         Some(hex(&p.id_partner)),
         if p.vin.is_empty() { None } else { Some(p.vin.clone()) },
     )
+}
+
+/// All journal copies of IMMO channels 6/7/8 in the raw DFlash (`dflash`), decrypted with the chip UID.
+fn immo_copies_summary(flash: &[u8], dflash: &[u8]) -> Vec<crate::immo_keys::ImmoCopy> {
+    let Some(uid) = flash.get(crate::immo_keys::UID_OFF..crate::immo_keys::UID_OFF + 8) else { return Vec::new() };
+    crate::immo_keys::immo_copies(&dflash[..dflash.len().min(crate::immo_keys::DF0_LEN)], &crate::immo_keys::AnvmCrypt::new(uid))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -975,6 +983,7 @@ impl StudioSession {
         let tcu_dtc_table = tcu.as_ref().and_then(TcuBoard::dq250).map(|t| t.dtcs.clone()).unwrap_or_default();
         let ecu_key_known = bind.cluster.is_some();
         let (k0, power_class, id_kombi, id_partner, vin) = bind.cluster.as_ref().map_or((None, None, None, None, None), immo_identity);
+        let copies = immo_copies_summary(&flash, &ecu_eeprom);
         let label_tag = bind
             .tcu
             .as_ref()
@@ -1007,7 +1016,7 @@ impl StudioSession {
             tcu_dtc_table,
             cluster_ecu: bind.cluster.unwrap_or_else(no_cluster_key),
             cluster_tcu,
-            immo: ImmoStats { ecu_key_known, binding: bind.summary, lab: immo_lab, k0, power_class, id_kombi, id_partner, vin, ..Default::default() },
+            immo: ImmoStats { ecu_key_known, binding: bind.summary, lab: immo_lab, k0, power_class, id_kombi, id_partner, vin, copies, ..Default::default() },
             chassis: MqbChassisEncoder::default(),
             tcu_chassis: MqbChassisEncoder::default(),
             can_log: VecDeque::with_capacity(CAN_LOG_LEN),
@@ -2226,6 +2235,7 @@ impl StudioSession {
         self.immo.id_kombi = id_kombi;
         self.immo.id_partner = id_partner;
         self.immo.vin = vin;
+        self.immo.copies = immo_copies_summary(flash, &self.ecu_eeprom);
         self.cluster_ecu = b.cluster.unwrap_or_else(no_cluster_key);
         self.immo.binding = b.summary;
         self.immo.lab = self.immo_lab;
