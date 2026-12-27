@@ -1,4 +1,4 @@
-# HANDOFF — «мини-ODIS» на дашборде Studio: пробег (`0x295B`) + VIN (`0xF190`)
+# HANDOFF — «оракул» на дашборде Studio: пробег (`0x295B`) + VIN (`0xF190`) + иммо
 
 > Задание для агентов/контрибьюторов. Читать вместе с `AGENTS.md` (§2 Zero-Patch / Zero-Fake-Logic, §2.3 REA).
 > Задача и статус по состоянию на момент записи этого файла.
@@ -59,6 +59,16 @@
    - `milTick(s)` — авто-опрос `odis` (VIN + пробег); рендер в `renderUds`.
    - `UDS_SHOW`-guard расширен, чтобы авто-опрос не затирал ручные ответы тестера.
 
+4. **`crates/simemu-cli/src/studio/immo_keys.rs`**
+   - `ImmoCopy` (канал/копия/адрес/VIN/data_ctr/state_ctr/active/last) + `immo_copies()` — все журнальные копии
+     каналов 6/7/8, отсортированы по (канал, адрес); тест `immo_copies_list_every_instance_with_its_role`.
+5. **`crates/simemu-cli/src/studio/session.rs`**
+   - `ImmoStats`: `k0/power_class/id_kombi/id_partner/vin` (иммо-идентичность из DFlash), `copies`
+     (копии 6/7/8), `engine_released` (флаг «Пуск разрешён» из RAM).
+   - `immo_identity()`, `immo_copies_summary()`, `refresh_immo_released()` (SC8S50 `0xD0010428`; другие box — UNVERIFIED).
+6. **`scripts/prep_donor.ps1`** — подготовка донора в один шаг (UID→`sboot.bin`, `.eep`→`dflash.bin`).
+7. **`docs/SIMOS18_MILEAGE_VIN_ORACLE.md`** — инструкция-«оракул» (доноры, `$295B`/`$F190`, порядок загрузки).
+
 JS-ассеты внедряются через `include_str!` в `crates/simemu-cli/src/studio/assets.rs` (отдельного шага сборки JS нет).
 
 ## Формат `0x295B` (закрыто)
@@ -103,28 +113,46 @@ cargo run --release -- studio
 Порядок загрузки в studio (`paths.rs`): PFlash `8V0906264H__0005.bin` из `bench/`, SBOOT `sboot.bin`
 из `bench/` (иначе `rom/sboot.bin`), DFlash `dflash.bin` из `bench/` (иначе `rom/dflash.bin`).
 
-Готовые доноры (локально): `vault/firmwares/1/` (`8V0906264H__0005`, UID `44 80 05 …`) и
-`vault/firmwares/2/` (`3G0906264___0002`, UID `44 80 85 …`).
+Готовые доноры (локально):
+- `vault/firmwares/1/` — `8V0906264H__0005` (**SC8O40**), UID `44 80 05 …`;
+- `vault/firmwares/2/` — `3G0906264___0002` (**SC8O20**), UID `44 80 85 …`.
 
-Как закрыть:
-1. FR-справочник (если появится `vault/docs/continental/Simos18 Funktionsrahmen.pdf` → `scripts/fr_tool.py`,
-   искать `Fahrleistung` / `vhmd` / `295B`).
-2. Эмпирически: на дампе с известным пробегом подать `22 29 5B` (кнопка на дашборде или SLCAN/`simemu can-server`
-   + внешний сканер), сравнить `raw` с реальным пробегом и зафиксировать масштаб. После этого поправить
-   `decode_mileage` (деление) и убрать пометку UNVERIFIED → `VERIFIED-T`.
+## Ключевые находки
+
+1. **Выбор «активной» копии иммо.** Прошивка (FEE) берёт **последнюю по адресу** копию каждого канала 6/7/8,
+   а **не** максимальную по счётчику. Мой `simos18_wfs5_partner` / `immo_copies::active` пока берёт
+   «max по счётчику по всем копиям» — **неверно**. Подтверждено тестом владельца на Simos12.
+   → исправить (см. «Открытые задачи»).
+2. **Коммерческий редактор пишет новый VIN/K0 с МЕНЬШИМ счётчиком** (`state 24040` < «активной» `24093`) и в
+   область **выше DF0** (`0x2F000`) — поэтому запись «проигрывает» по счётчику и не видна. Отсюда `0xF190`
+   показывает новый VIN (`TMB…`), а иммо-панель — старый (`WVW…`).
+3. **Донор = SC8O20, код = SC8O40.** `3G0906264___0002` = box **SC8O20**; загрузочный код — `FL_8V0906264H__0005.bin`
+   (SC8O40). FEE/DFlash у них одинаковый → чтение VIN/пробега из DFlash работает; отличаются только CAL и адреса RAM.
+4. **Пробег читается по UDS `0x295B`** (ответ прошивки), а не парсится из DFlash. Записи пробега («7 копий»)
+   **не локализованы** — для редактирования пробега их надо найти (отдельный RE).
+
+## Открытые задачи
+
+1. **Исправить выбор копии** в `simos18_wfs5_partner` + `immo_copies::active`: «последняя по адресу» в каждом
+   канале → «max data-счётчик» среди трёх каналов (как у прошивки). Ждём ответ владельца (завелась/нет).
+2. **Адрес флага «Пуск разрешён»** для SC8O40 (и SC8O20/SC8O30/SC8H83) — найти через REA/сигнатуру
+   (аналог SC8S50 `0xD0010428`).
+3. **Записи пробега в DFlash** (7 копий) — локализовать (канал/формат/CRC/шифрование) и добавить показ
+   (аналог таблицы копий иммо).
 
 ## Дампы для теста (локально, вне git)
 
-- `vault/firmwares/ecu/bench/8V0906264H__0005.bin` — PFlash (3 МБ, BSL-чтение; `paths.rs` сам достраивает до 4 МБ).
-- `vault/firmwares/ecu/bench/dflash.bin` — **активный DFlash** (256 КБ; `read_dflash_with_bases` находит именно его).
-  `8V0906264H__0005.eep` (192 КБ) сам по себе НЕ подхватывается (размер `0x30000` не в списке `[0x40000, 0x18000]`);
-  его содержимое уже скопировано в `dflash.bin` скриптом `dflash.ps1`. Правка пробега идёт в `dflash.bin`.
+- `vault/firmwares/ecu/bench/8V0906264H__0005.bin` — **4-МБ загрузочный код** (SC8O40, из `FL_…H__0005`).
+- `vault/firmwares/ecu/bench/sboot.bin` — SBOOT с UID донора (`0x14200`).
+- `vault/firmwares/ecu/bench/dflash.bin` — **активный DFlash донора** (256 КБ, дополнен из `.eep`).
+- Доноры: `vault/firmwares/1/` (SC8O40), `vault/firmwares/2/` (SC8O20).
 
 ## Проверка
 
-- `cargo test -p simemu-cli --lib uds::` — проходит (в т.ч. `interprets_mileage_rid_295b` и `interprets_vin_rid_f190`).
-- Живая: `simemu studio` → вкладка диагностики → «Мини-ODIS (пробег + VIN)» → «Прочитать» / включить авто-опрос;
-  VIN и пробег должны появиться после ответов `62 F1 90` / `62 29 5B`.
+- `cargo test -p simemu-cli --lib uds::` — 11 passed (в т.ч. `interprets_mileage_rid_295b`, `interprets_vin_rid_f190`).
+- `cargo test -p simemu-cli --lib immo_keys::tests::immo_copies_list_every_instance_with_its_role` — ok.
+- Живая: `$env:SIMEMU_IMMO="dump"; $env:SIMEMU_KEEP_ECU_DFLASH="1"; cargo run --release -- studio` → вкладка
+  диагностики → «Мини-ODIS (пробег + VIN)» + «Иммобилайзер WFS5» (данные иммо + «Пуск разрешён» + таблица копий).
 
 ## Правила (AGENTS.md)
 
