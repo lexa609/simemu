@@ -19,6 +19,7 @@ Object.assign(T, {
     'Immobiliser: the units (ECU 0x010, TCU 0x012) send a random challenge every ~100 ms, the virtual cluster answers (0x011 / 0x013) with an AES-128 signature. Without a valid answer the ECU blocks the start and the TCU keeps the clutches open.'],
   immo_id: ['Данные иммо из DFlash', 'Immo data from DFlash'], immo_b: ['класс мощности B', 'power class B'],
   immo_copies: ['Копии каналов 6/7/8', 'Channel 6/7/8 copies'], immo_copy_active: ['активна (счётчик)', 'active (counter)'], immo_copy_last: ['последняя (адрес)', 'last (address)'],
+  immo_copies_show_all: ['показать все', 'show all'],
   immo_released: ['Пуск разрешён', 'Engine start allowed'], immo_released_yes: ['да', 'yes'], immo_released_no: ['нет', 'no'], immo_released_unknown: ['?', '?'],
   boards: ['Платы ЭБУ / ТКУ', 'ECU / TCU boards'],
   boards_note: ['STM и «запусков задач» растут — прошивка живёт. Перезапуски > 0 — прошивка сама перезагружала процессор.', 'STM and task runs increasing = firmware alive. Resets > 0 = the firmware restarted the CPU itself.'],
@@ -390,19 +391,31 @@ function immoIdHTML(im) {
   return `<div class="w"><span>${esc(t('immo_id'))}</span><b>—</b></div>` + rows.map(([a, b]) => `<div class="w"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
 }
 // Every journal copy of IMMO channels 6/7/8: copy number + DF0 offset + VIN + write counters, with which
-// copy wins by counter (simos18_wfs5_partner) vs by address (the FEE driver).
+// copy wins by counter (simos18_wfs5_partner) vs by address (the FEE driver). By default only the copies
+// the ECU actually uses are shown (active by counter + last by address); the checkbox shows all.
+let IMMO_COPIES_ALL = false;
 function immoCopiesHTML(im) {
   const cs = im.copies || [];
   if (!cs.length) return '';
   const rows = cs.map(c => {
     const role = c.active ? t('immo_copy_active') : c.last ? t('immo_copy_last') : '';
-    return `<tr><td class="r">${c.channel}</td><td class="r">${c.copy}</td><td class="mono">0x${c.offset.toString(16).toUpperCase().padStart(4, '0')}</td><td class="mono">${esc(c.vin)}</td><td class="r">${c.data_ctr}</td><td class="r">${c.state_ctr}</td><td>${esc(role)}</td></tr>`;
+    const cls = (c.active || c.last) ? 'key' : 'nonkey';
+    return `<tr class="${cls}"><td class="r">${c.channel}</td><td class="r">${c.copy}</td><td class="mono">0x${c.offset.toString(16).toUpperCase().padStart(4, '0')}</td><td class="mono">${esc(c.vin)}</td><td class="r">${c.data_ctr}</td><td class="r">${c.state_ctr}</td><td>${esc(role)}</td></tr>`;
   }).join('');
-  return `<details><summary class="muted">${esc(t('immo_copies'))} (${cs.length})</summary><div class="scroll" style="max-height:220px"><table><tr><th>кан.</th><th>копия</th><th>адрес DF0</th><th>VIN</th><th>data_ctr</th><th>state_ctr</th><th>роль</th></tr>${rows}</table></div></details>`;
+  return `<details><summary class="muted">${esc(t('immo_copies'))} (${cs.length})</summary><div class="scroll" style="max-height:220px"><label class="muted" style="display:flex;align-items:center;gap:4px;margin:2px 0 4px"><input type="checkbox" id="immo-copies-all"${IMMO_COPIES_ALL ? ' checked' : ''}> ${esc(t('immo_copies_show_all'))} (${cs.length})</label><table class="${IMMO_COPIES_ALL ? '' : 'key-only'}"><tr><th>кан.</th><th>копия</th><th>адрес DF0</th><th>VIN</th><th>data_ctr</th><th>state_ctr</th><th>роль</th></tr>${rows}</table></div></details>`;
 }
 view({
   id: 'diag',
-  init() { udsPanel('ecu'); udsPanel('tcu'); },
+  init() {
+    udsPanel('ecu'); udsPanel('tcu');
+    $('immo-copies').addEventListener('change', e => {
+      if (e.target && e.target.id === 'immo-copies-all') {
+        IMMO_COPIES_ALL = e.target.checked;
+        const tbl = $('immo-copies').querySelector('table');
+        if (tbl) tbl.classList.toggle('key-only', !IMMO_COPIES_ALL);
+      }
+    });
+  },
   i18n() { udsPanel('ecu'); udsPanel('tcu'); },
   render(s) {
     renderUds(s, 'ecu'); renderUds(s, 'tcu');

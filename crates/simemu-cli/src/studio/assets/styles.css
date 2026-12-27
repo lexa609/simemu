@@ -116,6 +116,8 @@ td.wrap { white-space: normal; }
 .hexbox { max-height: 90px; overflow: auto; word-break: break-all; white-space: normal; }
 tr.click { cursor: pointer; }
 tr.click:hover td { background: var(--bg-2); }
+tr.nonkey { opacity: .55; }
+.key-only .nonkey { display: none; }
 .scroll { overflow: auto; max-height: 420px; }
 .scroll.tall { max-height: calc(100vh - 230px); }
 
