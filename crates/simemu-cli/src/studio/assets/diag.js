@@ -347,7 +347,7 @@ function renderUds(s, tgt) {
     const km = m.mileage_km == null ? `<span class="muted">${esc(t('odis_none'))}</span>` : `<b class="good">${fmtN(m.mileage_km)} km</b>`;
     const raw = m.mileage_raw == null ? DASH : `0x${m.mileage_raw.toString(16).toUpperCase().padStart(8, '0')}`;
     const pc = (m.prog_attempts == null && m.prog_success == null) ? `<span class="muted">${esc(t('odis_none'))}</span>`
-      : `<b class="good">${esc(t('prog_attempts'))}=${m.prog_attempts ?? DASH}, ${esc(t('prog_success'))}=${m.prog_success ?? DASH}</b>`;
+      : `<b class="good">${esc(t('prog_attempts'))}=${m.prog_attempts ?? DASH}${m.prog_attempts_raw ? ` <span class="muted mono">${esc(m.prog_attempts_raw)}</span>` : ''}, ${esc(t('prog_success'))}=${m.prog_success ?? DASH}${m.prog_success_raw ? ` <span class="muted mono">${esc(m.prog_success_raw)}</span>` : ''}</b>`;
     mil.innerHTML = `<div class="w"><span>${esc(t('vin'))}</span><b>${vin}</b></div><div class="w"><span>${esc(t('mileage'))}</span><b>${km}</b></div><div class="w"><span>${esc(t('mileage_raw'))}</span><b>${esc(raw)}</b></div><div class="w"><span>${esc(t('prog_counters'))}</span><b>${pc}</b></div>`;
   }
   const ld = LAST_DTC[tgt], onlyF = LS.get('dtc_faults', true);

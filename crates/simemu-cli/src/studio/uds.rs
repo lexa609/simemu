@@ -56,6 +56,9 @@ pub struct UdsStatus {
     /// counter (2/4 bytes tolerated). UNVERIFIED (byte width not yet confirmed in the repo).
     pub prog_attempts: Option<u32>,
     pub prog_success: Option<u32>,
+    /// Raw data bytes (hex) of the last positive `0x0407` / `0x0408` answer, to verify the byte format.
+    pub prog_attempts_raw: Option<String>,
+    pub prog_success_raw: Option<String>,
 }
 
 /// OBD functional request ID (ISO 15765-4), received by every OBD unit of the car.
@@ -142,11 +145,14 @@ fn decode_vin(d: &[u8]) -> Option<String> {
 }
 
 /// Decodes the data bytes of a positive `0x0407` / `0x0408` (flash programming counter) answer into a
-/// counter. Big-endian on the wire (like `0x295B`); 4 bytes expected, 2 bytes tolerated. UNVERIFIED.
+/// counter. The counter is 16-bit; some images return it zero-extended to 4 bytes (`00 00 00 01`), others
+/// duplicate the 16 bits (`00 01 00 01` = "1" in both halves, VERIFIED-T on a second image). Taking the
+/// low 16 bits covers both.
 fn decode_prog_counter(d: &[u8]) -> Option<u32> {
     match d.len() {
-        n if n >= 4 => Some(u32::from_be_bytes([d[0], d[1], d[2], d[3]])),
+        n if n >= 4 => Some(u16::from_be_bytes([d[2], d[3]]) as u32),
         n if n >= 2 => Some(u16::from_be_bytes([d[0], d[1]]) as u32),
+        n if n >= 1 => Some(d[0] as u32),
         _ => None,
     }
 }
@@ -205,7 +211,7 @@ impl UdsClient {
     /// [`Self::job`] on the OBD functional address (`functional`) or the unit's physical one.
     pub fn job_on(&mut self, label: &str, reqs: Vec<Vec<u8>>, functional: bool) -> Option<CanFrame> {
         self.tx_id = if functional { OBD_FUNCTIONAL_ID } else { self.req_id };
-        let (coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success) = (
+        let (coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success, prog_attempts_raw, prog_success_raw) = (
             self.status.coding,
             self.status.routine_status,
             self.status.mileage_raw,
@@ -213,8 +219,10 @@ impl UdsClient {
             self.status.vin.clone(),
             self.status.prog_attempts,
             self.status.prog_success,
+            self.status.prog_attempts_raw.clone(),
+            self.status.prog_success_raw.clone(),
         );
-        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success, ..Default::default() };
+        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success, prog_attempts_raw, prog_success_raw, ..Default::default() };
         self.queue = reqs.into();
         self.next_request().pop()
     }
@@ -408,6 +416,7 @@ impl UdsClient {
             [0x62, 0x04, 0x07, d @ ..] => match decode_prog_counter(d) {
                 Some(n) => {
                     self.status.prog_attempts = Some(n);
+                    self.status.prog_attempts_raw = Some(hex(d));
                     format!("programming attempts {n}")
                 }
                 None => "programming attempts (no data)".into(),
@@ -415,6 +424,7 @@ impl UdsClient {
             [0x62, 0x04, 0x08, d @ ..] => match decode_prog_counter(d) {
                 Some(n) => {
                     self.status.prog_success = Some(n);
+                    self.status.prog_success_raw = Some(hex(d));
                     format!("programming successful {n}")
                 }
                 None => "programming successful (no data)".into(),
@@ -643,12 +653,18 @@ mod tests {
     #[test]
     fn interprets_prog_counters_rid_0407_0408() {
         let mut c = UdsClient::new(0x7E0, 0x7E8);
-        // 0x0407 = programming attempts, 0x0408 = successful; 4-byte big-endian (UNVERIFIED).
+        // 0x0407 = programming attempts, 0x0408 = successful. The counter is 16-bit: some images
+        // zero-extend it (0x00000001), others duplicate the 16 bits (0x00010001 = "1" in both halves).
         let note = c.interpret(&[0x62, 0x04, 0x07, 0x00, 0x00, 0x00, 0x01]);
         assert_eq!(c.status.prog_attempts, Some(1));
+        assert_eq!(c.status.prog_attempts_raw.as_deref(), Some("00 00 00 01"));
         assert!(note.contains("attempts 1"), "{note}");
         let _ = c.interpret(&[0x62, 0x04, 0x08, 0x00, 0x01]);
         assert_eq!(c.status.prog_success, Some(1));
+        // Duplicated 16-bit counter (VERIFIED-T: a second image returned 0x00010001 for "1").
+        let _ = c.interpret(&[0x62, 0x04, 0x07, 0x00, 0x01, 0x00, 0x01]);
+        assert_eq!(c.status.prog_attempts, Some(1));
+        assert_eq!(c.status.prog_attempts_raw.as_deref(), Some("00 01 00 01"));
         // 2-byte payload is tolerated too (a counter up to e.g. 800).
         let _ = c.interpret(&[0x62, 0x04, 0x07, 0x03, 0x20]);
         assert_eq!(c.status.prog_attempts, Some(800));
