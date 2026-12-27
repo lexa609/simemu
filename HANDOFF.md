@@ -72,6 +72,10 @@
    которые использует ЭБУ (`active` по счётчику + `last` по адресу); чекбокс «показать все (N)» — все копии.
    JS: глобальный `IMMO_COPIES_ALL`, классы строк `key`/`nonkey`, CSS `.key-only .nonkey{display:none}`,
    делегированный слушатель `change` на `#immo-copies` (переключает класс без перерисовки).
+9. **Счётчики прошивки (RID `0x0407`/`0x0408`)** в «мини-ODIS»: `uds.rs` (`prog_attempts`/`prog_success`,
+   `decode_prog_counter` big-endian u32 2/4 байта, ветки `interpret`, unit-тест `interprets_prog_counters_rid_0407_0408`),
+   `session.rs` (сервис `odis` читает 4 RID: `F190`→`295B`→`0407`→`0408`), `diag.js` (строка «Программирование
+   (счётчики): попыток=N, успешно=N»). Формат байт UNVERIFIED (владелец видел «800» → ≥2 байта).
 
 JS-ассеты внедряются через `include_str!` в `crates/simemu-cli/src/studio/assets.rs` (отдельного шага сборки JS нет).
 

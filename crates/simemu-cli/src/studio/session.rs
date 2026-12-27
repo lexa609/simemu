@@ -2054,7 +2054,7 @@ impl StudioSession {
             "mileage" => ("ReadDataByIdentifier 0x295B (mileage)".into(), vec![vec![0x22, 0x29, 0x5B]]),
             // VIN (UDS RID 0xF190) and the combined "mini-ODIS" read (VIN then mileage, one job).
             "vin" => ("ReadDataByIdentifier 0xF190 (VIN)".into(), vec![vec![0x22, 0xF1, 0x90]]),
-            "odis" => ("ReadDataByIdentifier 0xF190,0x295B (ODIS)".into(), vec![vec![0x22, 0xF1, 0x90], vec![0x22, 0x29, 0x5B]]),
+            "odis" => ("ReadDataByIdentifier 0xF190,0x295B,0x0407,0x0408 (ODIS)".into(), vec![vec![0x22, 0xF1, 0x90], vec![0x22, 0x29, 0x5B], vec![0x22, 0x04, 0x07], vec![0x22, 0x04, 0x08]]),
             "write_coding" => {
                 let c_val = r.value.ok_or("coding value missing")?;
                 let c = u16::try_from(c_val).map_err(|_| format!("coding {c_val} out of range"))?.to_be_bytes();

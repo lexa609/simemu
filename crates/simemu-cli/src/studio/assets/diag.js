@@ -37,6 +37,7 @@ Object.assign(T, {
     'Requests 01 xx go over CAN to the ECU (0x7E0) like an OBD scan tool; formulas per SAE J1979. One request at a time, a full cycle ≈ 2–3 s. STFT/LTFT trims and spark advance are firmware values, not physics.'],
   odis: ['Мини-ODIS (пробег + VIN)', 'mini-ODIS (mileage + VIN)'],
   mileage: ['Пробег', 'Mileage'], vin: ['VIN', 'VIN'], mileage_raw: ['сырое значение', 'raw value'],
+  prog_counters: ['Программирование (счётчики)', 'Programming (counters)'], prog_attempts: ['попыток', 'attempts'], prog_success: ['успешно', 'successful'],
   odis_read: ['Прочитать (VIN + пробег)', 'Read (VIN + mileage)'], odis_auto: ['авто (каждые 2 с)', 'auto (every 2 s)'],
   odis_none: ['ещё не читали', 'not read yet'],
   odis_tip: ['Идентификация ЭБУ по UDS, как ODIS: VIN (RID 0xF190, 17 симв.) и общий пробег (RID 0x295B, Fahrleistung). Значения считает и хранит прошивка в DFlash; здесь только чтение. Пробег — в км (1 км/бит, VERIFIED-T).',
@@ -345,7 +346,9 @@ function renderUds(s, tgt) {
     const vin = m.vin ? `<b class="good">${esc(m.vin)}</b>` : `<span class="muted">${esc(t('odis_none'))}</span>`;
     const km = m.mileage_km == null ? `<span class="muted">${esc(t('odis_none'))}</span>` : `<b class="good">${fmtN(m.mileage_km)} km</b>`;
     const raw = m.mileage_raw == null ? DASH : `0x${m.mileage_raw.toString(16).toUpperCase().padStart(8, '0')}`;
-    mil.innerHTML = `<div class="w"><span>${esc(t('vin'))}</span><b>${vin}</b></div><div class="w"><span>${esc(t('mileage'))}</span><b>${km}</b></div><div class="w"><span>${esc(t('mileage_raw'))}</span><b>${esc(raw)}</b></div>`;
+    const pc = (m.prog_attempts == null && m.prog_success == null) ? `<span class="muted">${esc(t('odis_none'))}</span>`
+      : `<b class="good">${esc(t('prog_attempts'))}=${m.prog_attempts ?? DASH}, ${esc(t('prog_success'))}=${m.prog_success ?? DASH}</b>`;
+    mil.innerHTML = `<div class="w"><span>${esc(t('vin'))}</span><b>${vin}</b></div><div class="w"><span>${esc(t('mileage'))}</span><b>${km}</b></div><div class="w"><span>${esc(t('mileage_raw'))}</span><b>${esc(raw)}</b></div><div class="w"><span>${esc(t('prog_counters'))}</span><b>${pc}</b></div>`;
   }
   const ld = LAST_DTC[tgt], onlyF = LS.get('dtc_faults', true);
   // ECU and TCU DTCs are 3-byte manufacturer numbers: use the firmware's own SAE mapping + event/DFC name when decoded

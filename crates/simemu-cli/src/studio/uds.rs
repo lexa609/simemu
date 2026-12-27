@@ -51,6 +51,11 @@ pub struct UdsStatus {
     pub mileage_km: Option<f64>,
     /// VIN (17 ASCII characters) as last read via UDS RID `0xF190` (`22 F1 90`).
     pub vin: Option<String>,
+    /// Flash programming counters (UDS RID `0x0407` = attempts, `0x0408` = successful): how many times
+    /// the ECU was flashed, shown as a scan tool shows them. Raw big-endian value, decoded as a plain
+    /// counter (2/4 bytes tolerated). UNVERIFIED (byte width not yet confirmed in the repo).
+    pub prog_attempts: Option<u32>,
+    pub prog_success: Option<u32>,
 }
 
 /// OBD functional request ID (ISO 15765-4), received by every OBD unit of the car.
@@ -136,6 +141,16 @@ fn decode_vin(d: &[u8]) -> Option<String> {
     (s.len() == 17 && s.chars().all(|c| c.is_ascii_alphanumeric())).then_some(s)
 }
 
+/// Decodes the data bytes of a positive `0x0407` / `0x0408` (flash programming counter) answer into a
+/// counter. Big-endian on the wire (like `0x295B`); 4 bytes expected, 2 bytes tolerated. UNVERIFIED.
+fn decode_prog_counter(d: &[u8]) -> Option<u32> {
+    match d.len() {
+        n if n >= 4 => Some(u32::from_be_bytes([d[0], d[1], d[2], d[3]])),
+        n if n >= 2 => Some(u16::from_be_bytes([d[0], d[1]]) as u32),
+        _ => None,
+    }
+}
+
 impl UdsClient {
     pub fn new(req_id: u32, resp_id: u32) -> Self {
         Self {
@@ -190,14 +205,16 @@ impl UdsClient {
     /// [`Self::job`] on the OBD functional address (`functional`) or the unit's physical one.
     pub fn job_on(&mut self, label: &str, reqs: Vec<Vec<u8>>, functional: bool) -> Option<CanFrame> {
         self.tx_id = if functional { OBD_FUNCTIONAL_ID } else { self.req_id };
-        let (coding, routine_status, mileage_raw, mileage_km, vin) = (
+        let (coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success) = (
             self.status.coding,
             self.status.routine_status,
             self.status.mileage_raw,
             self.status.mileage_km,
             self.status.vin.clone(),
+            self.status.prog_attempts,
+            self.status.prog_success,
         );
-        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, vin, ..Default::default() };
+        self.status = UdsStatus { request: label.to_string(), coding, routine_status, mileage_raw, mileage_km, vin, prog_attempts, prog_success, ..Default::default() };
         self.queue = reqs.into();
         self.next_request().pop()
     }
@@ -387,6 +404,20 @@ impl UdsClient {
                     "VIN blank (unprogrammed or DFlash UID mismatch)".into()
                 }
                 None => "VIN (invalid data)".into(),
+            },
+            [0x62, 0x04, 0x07, d @ ..] => match decode_prog_counter(d) {
+                Some(n) => {
+                    self.status.prog_attempts = Some(n);
+                    format!("programming attempts {n}")
+                }
+                None => "programming attempts (no data)".into(),
+            },
+            [0x62, 0x04, 0x08, d @ ..] => match decode_prog_counter(d) {
+                Some(n) => {
+                    self.status.prog_success = Some(n);
+                    format!("programming successful {n}")
+                }
+                None => "programming successful (no data)".into(),
             },
             _ => String::new(),
         }
@@ -607,5 +638,22 @@ mod tests {
         bad.extend([0xFFu8; 17]);
         let _ = c.interpret(&bad);
         assert_eq!(c.status.vin.as_deref(), Some("WVWZZZ1KZBW123456"));
+    }
+
+    #[test]
+    fn interprets_prog_counters_rid_0407_0408() {
+        let mut c = UdsClient::new(0x7E0, 0x7E8);
+        // 0x0407 = programming attempts, 0x0408 = successful; 4-byte big-endian (UNVERIFIED).
+        let note = c.interpret(&[0x62, 0x04, 0x07, 0x00, 0x00, 0x00, 0x01]);
+        assert_eq!(c.status.prog_attempts, Some(1));
+        assert!(note.contains("attempts 1"), "{note}");
+        let _ = c.interpret(&[0x62, 0x04, 0x08, 0x00, 0x01]);
+        assert_eq!(c.status.prog_success, Some(1));
+        // 2-byte payload is tolerated too (a counter up to e.g. 800).
+        let _ = c.interpret(&[0x62, 0x04, 0x07, 0x03, 0x20]);
+        assert_eq!(c.status.prog_attempts, Some(800));
+        // A non-counter answer leaves the last reading intact.
+        let _ = c.interpret(&[0x62, 0x06, 0x00, 0x00, 0x18]);
+        assert_eq!(c.status.prog_attempts, Some(800));
     }
 }
