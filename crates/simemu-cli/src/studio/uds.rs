@@ -52,8 +52,8 @@ pub struct UdsStatus {
     /// VIN (17 ASCII characters) as last read via UDS RID `0xF190` (`22 F1 90`).
     pub vin: Option<String>,
     /// Flash programming counters (UDS RID `0x0407` = attempts, `0x0408` = successful): how many times
-    /// the ECU was flashed, shown as a scan tool shows them. Raw big-endian value, decoded as a plain
-    /// counter (2/4 bytes tolerated). UNVERIFIED (byte width not yet confirmed in the repo).
+    /// the ECU was flashed, shown as a scan tool shows them. 16-bit big-endian, repeated 5× in the answer
+    /// (VERIFIED-T: `02 58 ×5` = 600 attempts, `01 2C ×5` = 300 successful).
     pub prog_attempts: Option<u32>,
     pub prog_success: Option<u32>,
     /// Raw data bytes (hex) of the last positive `0x0407` / `0x0408` answer, to verify the byte format.
@@ -145,9 +145,9 @@ fn decode_vin(d: &[u8]) -> Option<String> {
 }
 
 /// Decodes the data bytes of a positive `0x0407` / `0x0408` (flash programming counter) answer into a
-/// counter. The counter is 16-bit; some images return it zero-extended to 4 bytes (`00 00 00 01`), others
-/// duplicate the 16 bits (`00 01 00 01` = "1" in both halves, VERIFIED-T on a second image). Taking the
-/// low 16 bits covers both.
+/// counter. The counter is 16-bit big-endian; the answer repeats it 5 times (10 bytes), e.g. `02 58 ×5`
+/// = 600 and `01 2C ×5` = 300 (VERIFIED-T on distinct attempts/successful values). Some images return it
+/// zero-extended to 4 bytes (`00 00 00 01`). Taking the low 16 bits covers all cases.
 fn decode_prog_counter(d: &[u8]) -> Option<u32> {
     match d.len() {
         n if n >= 4 => Some(u16::from_be_bytes([d[2], d[3]]) as u32),
